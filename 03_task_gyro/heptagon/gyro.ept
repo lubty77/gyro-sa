@@ -1,0 +1,131 @@
+(* ========================================================================== *)
+(* Student Starter Skeleton: Betaflight TASK_GYRO in Classical Heptagon       *)
+(*                                                                            *)
+(* Keep the top-level signature `task_gyro_sample` unchanged so the SIL       *)
+(* test harness links cleanly.                                                *)
+(* ========================================================================== *)
+
+open Gyro_ext
+open Gyro_types
+
+(* -------------------------------------------------------------------------- *)
+(* Participant 1: Raw 16-bit Slew Limiter, Zero Subtraction & Board Alignment *)
+(* Reference: ref_gyro_slew_limiter, ref_align_sensor_via_rotation,           *)
+(*            ref_slew_and_align (gyro.c:281-295, boardalignment.c:94-141)    *)
+(* -------------------------------------------------------------------------- *)
+node slew_and_align(
+  raw_xyz              : ivec3;
+  gyro_zero            : vec3;
+  slew_limiter_enabled : bool;
+  gyro_align           : int
+) returns (aligned_lsb : vec3)
+let
+  (* TODO (Participant 1):
+     1. When slew_limiter_enabled is true, clamp any axis where
+        abs_int(raw - prev_raw) > slew_limit_lsb (16384) to prev_raw
+        (updating prev_raw only on non-glitched samples; init prev_raw = 0).
+     2. Subtract calibrated gyro_zero from float_of_int_ext(clamped_raw).
+     3. Apply the 8-case 3D board-alignment rotation (CW0..CW270_FLIP). *)
+  aligned_lsb = zero_vec3;
+tel
+
+(* -------------------------------------------------------------------------- *)
+(* Participant 2: Startup Stationary Calibration Automaton (Welford Std-Dev)  *)
+(* Reference: ref_dev_push, ref_dev_standard_deviation,                       *)
+(*            ref_perform_gyro_calibration (gyro.c:224-278, maths.c:208-235)  *)
+(* -------------------------------------------------------------------------- *)
+node gyro_calibration_automaton(
+  raw_xyz            : ivec3;
+  recalibrate_req    : bool;
+  calibrating_cycles : int;
+  movement_threshold : float
+) returns (
+  gyro_zero          : vec3;
+  cal_complete       : bool;
+  cycles_remaining   : int
+)
+let
+  (* TODO (Participant 2):
+     Implement the 2-state calibration automaton (StCalibrating -> StCalibrated):
+     - Accumulate raw XYZ sum and Welford running variance (m_n, m_M, m_S)
+       over max(1, calibrating_cycles) ticks.
+     - On the final cycle: if movement_threshold >. 0.0 and any axis std-dev
+       exceeds movement_threshold, reset cycles_remaining to calibrating_cycles
+       and restart StCalibrating; otherwise latch gyro_zero = sum /. N, output
+       cycles_remaining = 0, cal_complete = true, and transition to StCalibrated.
+     - Preempt back to StCalibrating whenever recalibrate_req is true. *)
+  gyro_zero        = zero_vec3;
+  cal_complete     = false;
+  cycles_remaining = calibrating_cycles;
+tel
+
+(* -------------------------------------------------------------------------- *)
+(* Participant 3: Scaling, Anti-Aliasing / Boxcar Downsampler & Clock Divider *)
+(* Reference: ref_task_gyro_sample steps 2-4 (gyro.c:441-466, core.c:1480-1501*)
+(*            and gyro_filter_impl.c:35-44, 94)                               *)
+(* -------------------------------------------------------------------------- *)
+node downsample_and_clock(
+  aligned_lsb               : vec3;
+  gyro_scale                : float;
+  downsample_filter_enabled : bool;
+  lpf2_k                    : float;
+  active_pid_loop_denom     : int
+) returns (
+  gyro_adc           : vec3;
+  downsampled_dps    : vec3;
+  sample_sum         : vec3;
+  sample_count       : int;
+  pid_update_counter : int;
+  filter_ready       : bool;
+  pid_ready          : bool
+)
+let
+  (* TODO (Participant 3):
+     1. Scale aligned_lsb by gyro_scale to obtain gyro_adc (deg/s).
+     2. Advance pid_update_counter modulo max(1, active_pid_loop_denom)
+        and compute filter_ready (% denom = 0) and pid_ready (% denom = denom/2).
+     3. Update PT1 lowpass2 (when downsample_filter_enabled) or boxcar
+        sample_sum / sample_count (resetting after filter_ready ticks!), and
+        latch downsampled_dps on filter_ready ticks. *)
+  gyro_adc           = zero_vec3;
+  downsampled_dps    = zero_vec3;
+  sample_sum         = zero_vec3;
+  sample_count       = 0;
+  pid_update_counter = 1;
+  filter_ready       = false;
+  pid_ready          = false;
+tel
+
+(* -------------------------------------------------------------------------- *)
+(* Participant 4: Top-Level 8 kHz Task & SPI `data_ready` Sub-Clock Gate      *)
+(* Reference: ref_task_gyro_sample (core.c:1476-1501, gyro.c:400-466)         *)
+(* -------------------------------------------------------------------------- *)
+node task_gyro_sample(
+  current_time_us : int;
+  cfg             : gyro_config;
+  inp             : gyro_inputs
+) returns (out : gyro_outputs)
+var
+  prev_time_us : int;
+let
+  (* Keep at least one fby register so heptc always emits _mem / _reset *)
+  prev_time_us = 0 fby current_time_us;
+
+  (* TODO (Participant 4):
+     Gate sensor processing (Participants 1 & 2) on inp.data_ready using a
+     Heptagon sub-clock (`when` / `whenot` / `merge`) with zero-order hold when
+     SPI has no fresh sample, and feed the held aligned_lsb into Participant 3
+     (`downsample_and_clock`) on every 8 kHz fast-loop tick. *)
+  out = {
+    gyro_adc             = zero_vec3;
+    downsampled_dps      = zero_vec3;
+    sample_sum           = zero_vec3;
+    sample_count         = 0;
+    gyro_zero            = zero_vec3;
+    cycles_remaining     = cfg.calibrating_cycles;
+    calibration_complete = false;
+    pid_update_counter   = 1;
+    filter_ready         = false;
+    pid_ready            = false
+  };
+tel

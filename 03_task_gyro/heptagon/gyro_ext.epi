@@ -1,0 +1,10 @@
+(* ========================================================================== *)
+(* External C Math Interface for TASK_GYRO                                    *)
+(* DO NOT MODIFY THIS FILE. All logic must be written in gyro.ept.            *)
+(* ========================================================================== *)
+
+fun abs_int(x : int) returns (y : int)
+fun fabs_f(x : float) returns (y : float)
+fun sqrt_f(x : float) returns (y : float)
+fun lrint_f(x : float) returns (n : int)
+fun float_of_int_ext(n : int) returns (y : float)

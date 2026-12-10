@@ -1,0 +1,64 @@
+(* ========================================================================== *)
+(* Data Types & Constants for TASK_GYRO (Pure Classical Heptagon)             *)
+(* DO NOT MODIFY PUBLIC TYPES/CONSTANTS (used by the SIL test harness).       *)
+(* ========================================================================== *)
+
+type ivec3 = {
+  iv_x : int;
+  iv_y : int;
+  iv_z : int
+}
+
+type vec3 = {
+  v_x : float;
+  v_y : float;
+  v_z : float
+}
+
+type gyro_config = {
+  gyro_scale                : float;
+  slew_limiter_enabled      : bool;
+  gyro_align                : int;
+  calibrating_cycles        : int;
+  movement_threshold        : float;
+  downsample_filter_enabled : bool;
+  lpf2_k                    : float;
+  active_pid_loop_denom     : int
+}
+
+type gyro_inputs = {
+  data_ready      : bool;
+  raw_xyz         : ivec3;
+  recalibrate_req : bool
+}
+
+type gyro_outputs = {
+  gyro_adc             : vec3;
+  downsampled_dps      : vec3;
+  sample_sum           : vec3;
+  sample_count         : int;
+  gyro_zero            : vec3;
+  cycles_remaining     : int;
+  calibration_complete : bool;
+  pid_update_counter   : int;
+  filter_ready         : bool;
+  pid_ready            : bool
+}
+
+(* --- Slew Limiter Threshold (gyro.c:288, 1 << 14 = 16384 LSBs) --- *)
+const slew_limit_lsb   : int = 16384
+
+(* --- 3D Sensor Alignment Enum Constants (sensor_alignment.h) --- *)
+const align_default    : int = 0
+const align_cw0        : int = 1
+const align_cw90       : int = 2
+const align_cw180      : int = 3
+const align_cw270      : int = 4
+const align_cw0_flip   : int = 5
+const align_cw90_flip  : int = 6
+const align_cw180_flip : int = 7
+const align_cw270_flip : int = 8
+
+(* --- Zero Vector Constants --- *)
+const zero_ivec3 : ivec3 = { iv_x = 0; iv_y = 0; iv_z = 0 }
+const zero_vec3  : vec3  = { v_x = 0.0; v_y = 0.0; v_z = 0.0 }

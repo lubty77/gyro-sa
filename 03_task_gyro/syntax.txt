@@ -1,0 +1,354 @@
+================================================================================
+  HEPTAGON SYNTAX GUIDE FOR THE BETAFLIGHT-RT STUDENT PROJECTS
+================================================================================
+
+Reference document cited below:
+  "Heptagon/BZR manual" (heptagon-manual.pdf, April 3, 2017, 21 pages,
+  located in the Heptagon distribution under `manual/heptagon-manual.pdf`).
+
+Your implementation in `heptagon/<task>.ept` must use ONLY the restricted
+classical Heptagon subset listed in this guide. All 8 projects can be solved
+cleanly and directly inside this subset.
+
+
+================================================================================
+1. SUMMARY OF ALLOWED CONSTRUCTS
+================================================================================
+
+  A. Seen in class:
+     - Modules & signatures : `open Module` (`.epi` external functions provided)
+     - Base types & records : `bool`, `int`, `float`, `const`, flat records
+                              `type r = { ... }`, `{ f = e; ... }`, `r.f`,
+                              and `{ r with .f = e }`
+     - Blocks & calls       : `fun ... returns ...`, `node ... returns ...`,
+                              local `var`, single & tuple calls `(a, b) = f(x)`
+     - Expressions          : arithmetic, boolean, comparisons, `if e1 then e2 else e3`
+     - Delays (memory)      : `e_init fby e_next`
+     - Boolean clocks       : `e when c`, `e whenot c`, `merge`, and
+                              pseudo-imperative `if c then ... else ... end`
+
+  B. NOT seen in class (self-study from the Heptagon manual — see Section 3):
+     1. Non-valued sum types (enumerated types): `type t = C1 | C2 | ... | Cp`
+     2. Sampling, merging, and switching over sum types:
+        `e when Ck(x)`, `merge x (C1 -> e1) ...`, `switch x | C1 do ... end`
+     3. Mode automata (RESTRICTED to memoryless `then` transitions — both weak
+        `until ... then ...` and strong `unless ... then ...`, with NO `continue`
+        and NO `last`):
+        `automaton state S var ... do ... until c1 then S1 unless c2 then S2 end`
+
+
+================================================================================
+2. QUICK SYNTAX REMINDERS (CONSTRUCTS SEEN IN CLASS)
+================================================================================
+
+2.1 Comments, Functions (`fun`), and Stateful Nodes (`node`)
+------------------------------------------------------------
+  (* Comments are enclosed in (* ... *) and may span multiple lines. *)
+
+  - Use `fun` for stateless combinational helpers (no `fby`, no `automaton`,
+    and no calls to stateful `node`s):
+
+      fun clamp_f(x : float; lo : float; hi : float) returns (y : float)
+      let
+        y = if x <. lo then lo else if x >. hi then hi else x;
+      tel
+
+  - Use `node` whenever the block holds state (`fby`, `automaton`, or calls to
+    other `node`s):
+
+      node pt1_filter(x : float; k : float) returns (y : float)
+      var prev_y : float;
+      let
+        prev_y = 0.0 fby y;
+        y      = prev_y +. (k *. (x -. prev_y));
+      tel
+
+  - Parameter and `var` declarations use `;` between declarations (`x, y : int;`
+    is allowed when sharing a type). Multi-output calls bind a tuple on the LHS:
+
+      (p_out, i_out, d_out) = axis_pid(err, gyro, dt);
+
+  Manual pointer: Section 2.1 ("Nodes", p. 4) and Section 2.3 ("Declarations", p. 6).
+
+
+2.2 Scalar Types, Operators, and Floating-Point Pitfalls
+--------------------------------------------------------
+  - Scalar types: `bool`, `int`, `float`.
+  - Boolean ops : `true`, `false`, `not`, `and` (or `&`), `or`.
+  - Integer ops : `+`, `-`, `*`, `/`, `=`, `<>`, `<`, `<=`, `>`, `>=`
+                  (unary minus `-n` works on `int`).
+  - Float ops   : MUST carry a trailing dot (OCaml convention):
+                    `+.`   `-.`   `*.`   `/.`   `<.`   `<=.`   `>.`   `>=.`
+                  (`=` and `<>` have no dot).
+
+  IMPORTANT `heptc` PITFALLS WITH FLOATS:
+  1. Do NOT write unary minus on floats (`-x` or `-.x`). Always write:
+       0.0 -. x
+  2. Integer/float conversions are NOT implicit; use the helper functions
+     provided in `<task>_ext.epi` (e.g., `float_of_int_ext(n)`, `lrint_f(x)`).
+  3. `heptc -target c` prints float literals using C's `%f` format (6 decimal
+     digits after the decimal point), so `0.0000001` or `1e-7` becomes `0.000000`
+     in generated C! Write explicit divisions instead, e.g.:
+       dt_s = float_of_int_ext(dt_us) /. 1000000.0;
+
+
+2.3 Constants and Records (Manual Section 2.4.2, p. 12; Section 2.5, p. 12)
+---------------------------------------------------------------------------
+  All public record types and constants are already declared in `<task>_types.ept`:
+
+    const half : float = 0.5
+    type vec3 = { vx : float; vy : float; vz : float }
+
+  - Record literal :  v = { vx = 1.0; vy = 0.0; vz = 0.0 };
+  - Field access   :  a = v.vx;
+  - Field update   :  v2 = { v with .vx = 2.0 };
+    (Note: two record types in scope cannot share a field name; in `{ v with .f = e }`,
+    `v` must be a variable identifier and only one field can be updated per `with`.)
+
+
+2.4 Unit Delay: `fby` ONLY (Manual Section 2.2.2, p. 5)
+-------------------------------------------------------
+  State is introduced with `fby` ("followed by"):
+
+    prev_x = e_init fby x;
+
+  - At the 1st activation instant of the node (or automaton state), `prev_x`
+    takes the current value of `e_init` (`e_init` may be a constant like `0.0`
+    or ANY stream expression on the same clock, such as `altitude_cm` or
+    `current_time_us + delay_us`).
+  - At every subsequent activation instant k >= 2, `prev_x` takes the value that
+    `x` had at activation instant k - 1.
+  - Do NOT use `pre` or `->` (`e_init fby x` already equals `e_init -> pre x`
+    without introducing uninitialized streams; e.g., a first-tick pulse is simply
+    `first_tick = true fby false;`).
+
+
+2.5 Boolean Clocks (`when`, `whenot`, `merge`) & Pseudo-Imperative `if`
+-----------------------------------------------------------------------
+  Manual pointers:
+    - Section 2.2.3 ("Clocks", pp. 5–6)
+    - Section 2.3.1 ("Switch control structures", p. 7 — Boolean `if ... end`)
+
+  Two equivalent ways to run a computation (or stateful sub-node) only when a
+  boolean condition `ck : bool` is true and hold the previous value otherwise:
+
+  (a) Explicit `when` / `whenot` / `merge`:
+        prev_y = 0.0 fby y;
+        y_act  = sub_node(x when ck);
+        y      = merge ck (true -> y_act) (false -> prev_y whenot ck);
+
+      (In `var`, you may write either `y_act : float;` or `y_act : float on ck;`;
+      `heptc` infers local clocks automatically.)
+
+      Watch out (Manual Section 2.2.3, p. 6): `sub_node(x when ck)` clocks the
+      internal `fby` state of `sub_node` ONLY when `ck = true`, whereas
+      `(sub_node(x)) when ck` steps `sub_node` every tick and drops outputs!
+
+  (b) Pseudo-imperative `if ... then ... else ... end` (desugars to (a)):
+        prev_y = 0.0 fby y;
+        if ck then
+          y = sub_node(x);
+        else
+          y = prev_y;
+        end
+
+      Note the `end` keyword! Pointwise `y = if c then e1 else e2;` is an
+      expression (no `end`, both `e1` and `e2` evaluated every tick), whereas
+      `if c then <equations> else <equations> end` is a clocked declaration block.
+
+
+================================================================================
+3. CONSTRUCTS NOT SEEN IN CLASS (WITH MANUAL REFERENCES)
+================================================================================
+
+--------------------------------------------------------------------------------
+3.1 Non-Valued Sum Types (Enumerated Types)
+--------------------------------------------------------------------------------
+  Manual references:
+    - Section 2.2.3 ("Clocks"), pages 5–6 (see `type t = C1 | ... | Cp` on p. 5
+      and `type modes = Up | Down` on p. 6)
+    - Section 2.3.1 ("Switch control structures"), pages 6–7
+    *(Note: Enumerated types are NOT in Section 2.4 "Structured types"; the
+    manual introduces them directly in Sections 2.2.3 and 2.3.1.)*
+
+  Syntax:
+    type lpf_mode = LPF_NONE | LPF_PT1 | LPF_PT2 | LPF_BIQUAD
+
+  Rules:
+  - Constructors (`LPF_NONE`, `LPF_PT1`, ...) MUST start with an uppercase
+    letter, carry no payload arguments, and be unique within the module.
+  - `bool` is simply a predefined two-constructor type (`true | false`).
+  - Values of a sum type can be passed as inputs/outputs, stored in `fby`,
+    tested with `=` and `<>`, or used as clocks in `when`, `merge`, and `switch`.
+
+
+--------------------------------------------------------------------------------
+3.2 `when`, `merge`, and `switch` Over Sum Types
+--------------------------------------------------------------------------------
+  Manual references:
+    - `when C(y)` and `merge`: Section 2.2.3 ("Clocks"), pages 5–6
+      (stream table on p. 5; `node two` example at the top of p. 6; see also
+      `node filter` on p. 16).
+    - `switch ... end`: Section 2.3.1 ("Switch control structures"), pages 6–7
+      (`node two` at the top of p. 7).
+
+  1) Sampling & merging over a sum type `m : lpf_mode` (Section 2.2.3, pp. 5–6):
+     - `e when C(m)` samples stream `e` at the instants where `m = C`
+       (its clock is `. on C(m)`).
+     - `merge` recombines one sub-stream per constructor (all constructors of
+       `m`'s type must be covered in `(Constructor -> expr)` clauses):
+
+         y_none = x when LPF_NONE(m);
+         y_pt1  = pt1_filter(x when LPF_PT1(m), k when LPF_PT1(m));
+         y_pt2  = pt2_filter(x when LPF_PT2(m), k when LPF_PT2(m));
+         y_biq  = biquad_df1(x when LPF_BIQUAD(m), coeffs when LPF_BIQUAD(m));
+
+         y = merge m
+               (LPF_NONE   -> y_none)
+               (LPF_PT1    -> y_pt1)
+               (LPF_PT2    -> y_pt2)
+               (LPF_BIQUAD -> y_biq);
+
+       Note: Explicit clock annotations on `var` declarations (such as
+       `y_pt1 : float on LPF_PT1(m);` or `:: . on LPF_PT1(m)` shown on p. 6)
+       are optional; `heptc` infers local clocks automatically.
+
+  2) Multi-way `switch` control structure (Section 2.3.1, pp. 6–7):
+     `switch` is the multi-valued generalization of pseudo-imperative `if`,
+     desugaring directly into `when C(m)` + `merge m` above:
+
+         switch m
+         | LPF_NONE do
+             y = x;
+         | LPF_PT1 do
+             y = pt1_filter(x, k);
+         | LPF_PT2 do
+             y = pt2_filter(x, k);
+         | LPF_BIQUAD do
+             y = biquad_df1(x, coeffs);
+         end
+
+     IMPORTANT NOTES WHEN READING SECTION 2.3.1 (pp. 6–7):
+     - The selector expression after `switch` MUST be of type `bool` or an
+       enumerated sum type (`switch` CANNOT branch on `int`!).
+     - Notice `switch` branches use `| C do <equations>`, whereas `merge`
+       uses `(C -> <expression>)`. Do not mix up `do` and `->`.
+     - Every branch of `switch` must define the exact same set of variables.
+     - IGNORE `var last x:int = 0;` (`last x`) in the manual's p. 7 examples
+       (`last` is outside our course subset). When branches need previous cycle
+       values, bind `prev_y = y0 fby y;` outside the `switch` and read `prev_y`.
+
+
+--------------------------------------------------------------------------------
+3.3 Mode Automata — Memoryless `until ... then` and `unless ... then` ONLY
+--------------------------------------------------------------------------------
+  Manual references:
+    - Section 2.3.4 ("Automata"), pages 8–10:
+        * Basic structure & state activation: page 8 – middle of page 9
+        * "Weak and strong transitions" (`until e then S` vs. `unless e then S`):
+          bottom half of page 9 – top of page 10
+        * "Transition and memory" (reset behavior of `then S`): page 10
+    - Additional example: Section 3.1, Figure 3 (`node delayable`, page 15).
+
+  WHAT TO SKIP IN SECTION 2.3.4:
+    - SKIP "transitions with memory" (`until e continue S` / `unless e continue S`)
+      on page 10 — always use `then S`.
+    - SKIP `var last x` and partial variable definitions mentioned on pages 8–9:
+      in your code, define every variable controlled by the automaton in EVERY
+      state's `do` block.
+
+  Allowed Automaton Template:
+
+    automaton
+      state StDisarmed
+        do
+          kp_gain = base_kp *. 10.0;
+        unless armed     then StArmed
+             | disturbed then StQuiet
+
+      state StArmed
+        do
+          kp_gain = base_kp;
+        unless (not armed) then StQuiet
+
+      state StQuiet
+        var quiet_timeout : int;
+        do
+          quiet_timeout =
+            if disturbed then (current_time_us + quiet_delay_us)
+            else ((current_time_us + quiet_delay_us) fby quiet_timeout);
+          kp_gain = base_kp;
+        until (cmp_time_us(current_time_us, quiet_timeout) >= 0) then StReset
+        unless armed then StArmed
+
+      state StReset
+        var reset_timeout : int;
+        do
+          reset_timeout = (prev_t + active_delay_us) fby reset_timeout;
+          kp_gain       = base_kp *. 100.0;
+        until (cmp_time_us(current_time_us, reset_timeout) >= 0) then StDisarmed
+        unless armed     then StArmed
+             | disturbed then StQuiet
+    end
+
+  Execution Semantics & Syntax Rules (Section 2.3.4, pp. 8–10):
+  1. State names (`StDisarmed`, `StArmed`, ...) start with an uppercase letter;
+     you do NOT declare a `type` for them.
+  2. Initial state: The FIRST `state` listed in the `automaton` is active at
+     the initial instant.
+  3. Strong transitions (`unless cond then Target`, pp. 9–10) — PRE-STEP:
+     - Tested BEFORE executing the current state's `do` block (in textual order
+       `unless c1 then S1 | c2 then S2`).
+     - If `ci` is `true`, the automaton IMMEDIATELY leaves the current state and
+       executes `Si`'s `do` block in the CURRENT instant. (In C, this matches
+       mode/fault overrides checked BEFORE `switch (state)`.)
+     - Causality rule: An `unless` condition CANNOT depend on variables defined
+       inside the current state's `do` block!
+  4. Weak transitions (`until cond then Target`, p. 9) — POST-STEP:
+     - If no `unless` transition fired, the active state's `do` block executes
+       (computing this instant's outputs and advancing state-local `fby`s).
+     - Then, AT THE END OF THE CYCLE, its `until` guards are tested in textual
+       order (`until c1 then S1 | c2 then S2`) to choose the active state for
+       the NEXT activation instant. (In C, this matches completion/timer checks
+       inside a `case` before `return`.)
+     - Because `until` runs after `do`, an `until` guard MAY depend on local or
+       output variables computed inside that state's `do` block.
+  5. MANDATORY PARSER ORDER (`until` BEFORE `unless`):
+     Even though `unless` is evaluated before `do` and `until` is evaluated
+     after `do`, `heptc`'s grammar requires `until` clauses to be written
+     BEFORE `unless` clauses in every state:
+       state S
+         var ...
+         do ...
+         until  ... then ...
+         unless ... then ...
+     Writing `unless` above `until` causes a `Syntax error`.
+  6. Memoryless reset (`then Target`, p. 10):
+     Whenever a transition `then Si` (either `until` or `unless`) is taken, all
+     local `fby` memories and sub-node instances inside target state `Si` are
+     RESET to their initial state upon entering `Si` (including self-loops such
+     as `until cal_failed then StCalibrating`).
+
+
+================================================================================
+4. FORBIDDEN CONSTRUCTS & RESERVED KEYWORDS TO AVOID
+================================================================================
+
+  Do NOT use any of the following Heptagon/BZR features (not needed in any project):
+    - Uninitialized delays  : `pre`, `->`              (use `fby` instead)
+    - Extra control blocks  : `present`, `reset/every` (Manual Sec. 2.3.2–2.3.3, pp. 7–8)
+    - Automaton history/vars: `continue`, `last`       (Manual Sec. 2.3.4, pp. 8–10)
+    - Arrays & iterators    : `^`, `map`, `fold`, `mapi`, `foldi`, `mapfold` (Sec. 2.4.1)
+    - Static parameters     : `<< ... >>`              (Manual Sec. 2.5, p. 12)
+    - Location annotations  : `at`, `init<<...>>`      (Manual Sec. 2.6, pp. 12–13)
+    - Controller synthesis  : `contract`, `assume`, `enforce`, `with` (Sec. 2.8)
+
+  Reserved keywords trap:
+    Even though we do not use signals, contracts, or resets, `heptc` still
+    reserves their keywords in the lexer. Never name a variable, field, or
+    parameter any of:
+      `present`, `state`, `switch`, `automaton`, `until`, `unless`, `continue`,
+      `last`, `reset`, `every`, `init`, `local`, `emit`, `sig`, `probe`,
+      `default`, `contract`, `assume`, `enforce`, `with`, `at`, `on`, `in`
+    *(Note: `out` works as a variable name in stock `heptc`, whereas `present`,
+    `state`, `init`, `local`, `reset`, etc. cause an immediate `Syntax error`.)*
